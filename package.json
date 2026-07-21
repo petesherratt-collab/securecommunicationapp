@@ -1,0 +1,15 @@
+{
+  "name": "securecommunicationapp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Security MVP for mutually authenticated, end-to-end encrypted colleague sessions.",
+  "scripts": {
+    "demo": "node apps/demo/cli.js",
+    "test": "node --test",
+    "check": "node --check packages/protocol/src/index.js && node --check apps/demo/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
