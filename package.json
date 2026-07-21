@@ -6,8 +6,9 @@
   "description": "Security MVP for mutually authenticated, end-to-end encrypted colleague sessions.",
   "scripts": {
     "demo": "node apps/demo/cli.js",
+    "start": "node apps/web/server.js",
     "test": "node --test",
-    "check": "node --check packages/protocol/src/index.js && node --check apps/demo/cli.js"
+    "check": "node --check packages/protocol/src/index.js && node --check apps/demo/cli.js && node --check apps/web/server.js && node --check apps/web/public/app.js"
   },
   "engines": {
     "node": ">=22"

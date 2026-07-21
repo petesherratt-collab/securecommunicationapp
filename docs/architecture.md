@@ -15,5 +15,8 @@ The MVP separates identity, session establishment, and message transport.
    separation. Primary credential recovery requires two administrators.
 
 The current repository implements layer 3 and the cryptographic portion of layer
-4 in a local demonstrator. The in-memory registry deliberately stands in for—not
-pretends to be—the future signed credential and revocation services.
+4 in both a command-line demonstrator and an interactive browser application. The
+browser keeps private keys and cleartext in participant memory while the local
+API relays public credentials, signed handshakes, and encrypted envelopes. Its
+in-memory registry deliberately stands in for—not pretends to be—the future
+authenticated, durable credential and revocation services.

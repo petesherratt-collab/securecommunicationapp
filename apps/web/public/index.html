@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure Communication</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="mark">SC</span><div><strong>Secure Communication</strong><small>Example Company · protocol demonstrator</small></div></div>
+    <span class="status"><i></i> Relay online</span>
+  </header>
+  <main>
+    <section class="hero">
+      <p class="eyebrow">WHEN AN ORDINARY CALL BECOMES SENSITIVE</p>
+      <h1>Move the conversation<br>somewhere you can trust.</h1>
+      <p>Mutually authenticate a colleague's registered credential, establish a fresh encrypted session, then continue inside this app.</p>
+      <div class="warning">The original phone call, email, or text remains untrusted.</div>
+    </section>
+    <section class="workspace">
+      <div class="steps"><span class="active">1 · Enrol</span><span>2 · Invite</span><span>3 · Confirm</span><span>4 · Communicate</span></div>
+      <div class="people">
+        <article class="person" data-person="bob">
+          <div class="person-head"><span class="avatar bob">BJ</span><div><h2>Bob Jones</h2><p>Engineering · London</p></div><span class="badge" id="bob-badge">Not enrolled</span></div>
+          <div class="card-body" id="bob-panel"></div>
+        </article>
+        <div class="link-line"><span>⇄</span><small>encrypted relay</small></div>
+        <article class="person" data-person="alice">
+          <div class="person-head"><span class="avatar alice">AS</span><div><h2>Alice Smith</h2><p>Engineering · Berlin conference</p></div><span class="badge" id="alice-badge">Not enrolled</span></div>
+          <div class="card-body" id="alice-panel"></div>
+        </article>
+      </div>
+      <div id="event-log" class="event-log"><strong>Security events</strong><p>Enrol both demonstration identities to begin.</p></div>
+    </section>
+  </main>
+  <footer>Proof of concept · Never use with real confidential information · <a href="https://github.com/petesherratt-collab/securecommunicationapp">View source</a></footer>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
