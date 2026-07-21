@@ -14,9 +14,9 @@ The MVP separates identity, session establishment, and message transport.
 5. Administrative security events are signed, append-only, and subject to role
    separation. Primary credential recovery requires two administrators.
 
-The current repository implements layer 3 and the cryptographic portion of layer
-4 in both a command-line demonstrator and an interactive browser application. The
-browser keeps private keys and cleartext in participant memory while the local
-API relays public credentials, signed handshakes, and encrypted envelopes. Its
-in-memory registry deliberately stands in for—not pretends to be—the future
-authenticated, durable credential and revocation services.
+The current repository implements the handshake and encrypted relay in separate
+participant browser profiles. Private keys and cleartext remain on participant
+devices. The local API authenticates each device, validates handshake signatures
+and roles, and relays encrypted envelopes. Its in-memory state deliberately
+stands in for—not pretends to be—a durable credential, audit, and revocation
+service.

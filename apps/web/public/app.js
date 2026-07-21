@@ -1,178 +1,64 @@
-const people = {
-  bob: { identityId: "bob@example.com", displayName: "Bob Jones", organisationId: "example-company", keys: null, session: null, sequence: 0, seen: -1 },
-  alice: { identityId: "alice@example.com", displayName: "Alice Smith", organisationId: "example-company", keys: null, session: null, sequence: 0, seen: -1 },
-};
+const VERSION = 2, encoder = new TextEncoder(), decoder = new TextDecoder();
+const WORDS = ["AMBER","BRIDGE","CEDAR","DELTA","EMBER","FOREST","GARDEN","HARBOR","IVORY","JUNIPER","KITE","LANTERN","MEADOW","NORTH","ORCHID","PURPLE","QUARTZ","RIVER","SILVER","TIGER","UMBER","VALLEY","WILLOW","YELLOW"];
+const identities = { alice: { identityId:"alice@example.com", displayName:"Alice Smith", peer:"bob@example.com" }, bob: { identityId:"bob@example.com", displayName:"Bob Jones", peer:"alice@example.com" } };
+const role = new URL(location.href).searchParams.get("as"), person = identities[role];
+const app = document.querySelector("#app"); let device;
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-const words = ["AMBER","BRIDGE","CEDAR","DELTA","EMBER","FOREST","GARDEN","HARBOR","IVORY","JUNIPER","KITE","LANTERN","MEADOW","NORTH","ORCHID","PURPLE","QUARTZ","RIVER","SILVER","TIGER","UMBER","VALLEY","WILLOW","YELLOW"];
+function canonical(v){if(Array.isArray(v))return`[${v.map(canonical).join(",")}]`;if(v&&typeof v==="object")return`{${Object.keys(v).sort().map(k=>`${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`;return JSON.stringify(v)}
+function b64(v){return btoa(String.fromCharCode(...new Uint8Array(v))).replaceAll("+","-").replaceAll("/","_").replaceAll("=","")}
+function unb64(v){const s=atob(v.replaceAll("-","+").replaceAll("_","/"));return Uint8Array.from(s,c=>c.charCodeAt(0))}
+function random(n=24){return b64(crypto.getRandomValues(new Uint8Array(n)))}
+async function sha(v){return new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(typeof v==="string"?v:canonical(v))))}
+async function sign(v){return b64(await crypto.subtle.sign("Ed25519",device.signingPrivateKey,encoder.encode(canonical(v))))}
+async function verify(v,s,jwk){try{const k=await crypto.subtle.importKey("jwk",jwk,"Ed25519",false,["verify"]);return crypto.subtle.verify("Ed25519",k,unb64(s),encoder.encode(canonical(v)))}catch{return false}}
+function log(text,bad=false){const p=document.createElement("p");p.textContent=`${new Date().toLocaleTimeString()} · ${text}`;if(bad)p.style.color="var(--red)";document.querySelector("#event-log").append(p)}
+function step(n){document.querySelectorAll(".steps span").forEach((x,i)=>x.classList.toggle("active",i===n))}
+async function api(path,options={}){const headers={"content-type":"application/json",...options.headers};if(device?.deviceToken)headers.authorization=`Bearer ${device.deviceToken}`;const r=await fetch(path,{...options,headers});const v=await r.json();if(!r.ok)throw new Error(v.error||`HTTP ${r.status}`);return v}
 
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(",")}}`;
-  return JSON.stringify(value);
-}
-function b64(bytes) { return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""); }
-function unb64(value) { const raw = atob(value.replaceAll("-", "+").replaceAll("_", "/")); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); }
-function random(size = 24) { return b64(crypto.getRandomValues(new Uint8Array(size))); }
-async function digest(value) { return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(typeof value === "string" ? value : canonical(value)))); }
-async function signPayload(payload, privateKey) { return b64(await crypto.subtle.sign("Ed25519", privateKey, encoder.encode(canonical(payload)))); }
-async function verifyPayload(payload, signature, publicJwk) { const key = await crypto.subtle.importKey("jwk", publicJwk, "Ed25519", false, ["verify"]); return crypto.subtle.verify("Ed25519", key, unb64(signature), encoder.encode(canonical(payload))); }
+function openDb(){return new Promise((resolve,reject)=>{const request=indexedDB.open("securecommunication-v2",1);request.onupgradeneeded=()=>request.result.createObjectStore("devices");request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)})}
+async function loadDevice(){const db=await openDb();return new Promise((resolve,reject)=>{const r=db.transaction("devices").objectStore("devices").get(role);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})}
+async function saveDevice(){const db=await openDb();return new Promise((resolve,reject)=>{const tx=db.transaction("devices","readwrite");tx.objectStore("devices").put(device,role);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
 
-async function request(path, options = {}) {
-  const response = await fetch(path, { ...options, headers: { "content-type": "application/json", ...options.headers } });
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.error || `request failed (${response.status})`);
-  return value;
-}
-
-function log(message, kind = "") {
-  const box = document.querySelector("#event-log");
-  const item = document.createElement("p");
-  item.textContent = `${new Date().toLocaleTimeString()} · ${message}`;
-  if (kind === "bad") item.style.color = "var(--red)";
-  box.append(item);
-  item.scrollIntoView({ behavior: "smooth", block: "nearest" });
+async function keySchedule(privateKey,publicJwk,transcriptHash,isRequester){
+  const pub=await crypto.subtle.importKey("jwk",publicJwk,{name:"X25519"},false,[]),shared=await crypto.subtle.deriveBits({name:"X25519",public:pub},privateKey,256);
+  const material=await crypto.subtle.importKey("raw",shared,"HKDF",false,["deriveBits"]),bits=new Uint8Array(await crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt:transcriptHash,info:encoder.encode("securecommunicationapp/v2")},material,768));
+  const confirmation=await crypto.subtle.importKey("raw",bits.slice(0,32),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const a=await crypto.subtle.importKey("raw",bits.slice(32,64),"AES-GCM",false,["encrypt","decrypt"]),b=await crypto.subtle.importKey("raw",bits.slice(64,96),"AES-GCM",false,["encrypt","decrypt"]);
+  const proof=new Uint8Array(await crypto.subtle.sign("HMAC",confirmation,transcriptHash)),phrase=`${WORDS[proof[0]%24]} ${WORDS[proof[1]%24]} ${String(((proof[2]<<8)|proof[3])%100).padStart(2,"0")}`;
+  return {sendKey:isRequester?a:b,receiveKey:isRequester?b:a,confirmationProof:b64(proof),phrase};
 }
 
-function steps(position) {
-  document.querySelectorAll(".steps span").forEach((node, index) => node.classList.toggle("active", index === position));
+async function enrol(code){
+  const keys=await crypto.subtle.generateKey("Ed25519",false,["sign","verify"]),publicKey=await crypto.subtle.exportKey("jwk",keys.publicKey);
+  const result=await api("/api/enrol",{method:"POST",body:JSON.stringify({identityId:person.identityId,enrollmentToken:code,signingPublicKey:publicKey})});
+  device={identityId:person.identityId,deviceToken:result.deviceToken,signingPrivateKey:keys.privateKey,signingPublicKey:publicKey,sequence:0,seen:-1};await saveDevice();log("One-time organisation enrolment authorization consumed.");renderReady();
 }
+function renderEnrol(){app.innerHTML=`<div class="device-card"><h2>Enrol ${person.displayName}</h2><p>Enter the one-time code printed by the organisation service. It is bound to this employee and can be used once.</p><form id="enrol"><label class="field">One-time enrolment code<input name="code" autocomplete="one-time-code" required></label><button>Generate non-extractable device credential</button></form></div>`}
+function renderReady(){step(1);const action=role==="bob"?`<button id="invite">Request secure text session with Alice</button><button class="secondary" id="poll-acceptance">Check for Alice's approval</button>`:`<button id="poll-invitation">Check for Bob's request</button>`;app.innerHTML=`<div class="device-card"><h2>${person.displayName}'s device</h2><p class="badge good">Authenticated device credential</p><div class="detail"><label>Identity</label><strong>${person.identityId}</strong><p>Private signing key: non-extractable · stored in this browser profile</p></div><div class="action">${action}</div></div>`}
 
-function enrolView(personName) {
-  const person = people[personName];
-  document.querySelector(`#${personName}-panel`).innerHTML = `<div class="detail"><label>Credential state</label><strong>Company identity not enrolled</strong><p>This demo generates an Ed25519 signing key inside this browser. Production enrolment will require a company-approved YubiKey.</p></div><div class="action"><button data-enrol="${personName}">Enrol demonstration credential</button></div>`;
+async function invite(){
+  const ephemeral=await crypto.subtle.generateKey("X25519",false,["deriveBits"]),now=new Date(),payload={protocolVersion:VERSION,sessionId:random(),challenge:random(32),requesterIdentityId:person.identityId,expectedRecipientIdentityId:person.peer,requesterEphemeralPublicKey:await crypto.subtle.exportKey("jwk",ephemeral.publicKey),communicationMode:"text",issuedAt:now.toISOString(),expiresAt:new Date(now.getTime()+90_000).toISOString()};
+  const invitation={payload,signature:await sign(payload)};await api("/api/invitations",{method:"POST",body:JSON.stringify(invitation)});device.pending={invitation,ephemeralPrivateKey:ephemeral.privateKey};await saveDevice();log("Signed invitation published for Alice only.");
 }
-
-async function enrol(personName) {
-  const person = people[personName];
-  person.keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-  const signingPublicKey = await crypto.subtle.exportKey("jwk", person.keys.publicKey);
-  try { await request("/api/identities", { method: "POST", body: JSON.stringify({ identityId: person.identityId, displayName: person.displayName, organisationId: person.organisationId, signingPublicKey }) }); }
-  catch (error) { if (!error.message.includes("already exists")) throw error; }
-  const badge = document.querySelector(`#${personName}-badge`);
-  badge.textContent = "Credential active"; badge.classList.add("good");
-  document.querySelector(`#${personName}-panel`).innerHTML = `<div class="detail"><label>Registered identity</label><strong>${person.displayName}</strong><p>${person.identityId}<br>Example Company credential · status checked now</p></div>`;
-  log(`${person.displayName} enrolled a browser-held demonstration credential.`);
-  if (people.alice.keys && people.bob.keys) showInvitationAction();
+async function pollInvitation(){const list=await api("/api/invitations");if(!list.length)throw new Error("No pending request");const invitation=list[0],p=invitation.payload,directory=await api("/api/directory"),peer=directory.find(x=>x.identityId===person.peer);
+  const valid=p.protocolVersion===VERSION&&p.communicationMode==="text"&&p.requesterIdentityId===person.peer&&p.expectedRecipientIdentityId===person.identityId&&Date.parse(p.issuedAt)<=Date.now()+5000&&Date.parse(p.expiresAt)>Date.now()&&peer&&!peer.revokedAt&&await verify(p,invitation.signature,peer.signingPublicKey);if(!valid)throw new Error("Invitation validation failed");
+  device.pendingInvitation=invitation;await saveDevice();app.querySelector(".action").innerHTML=`<button id="accept">Approve Bob's signed request</button>`;log("Bob's identity, signature, recipient binding, mode, and expiry verified.");
 }
-
-function showInvitationAction() {
-  steps(1);
-  document.querySelector("#bob-panel").insertAdjacentHTML("beforeend", `<div class="action" id="start-action"><button id="start-session">Start secure text session with Alice</button></div>`);
-  document.querySelector("#alice-panel").insertAdjacentHTML("beforeend", `<div class="detail" style="margin-top:18px"><label>Incoming requests</label><strong>Waiting for Bob</strong><p>No sensitive discussion should continue on the original call.</p></div>`);
+async function accept(){const invitation=device.pendingInvitation,ephemeral=await crypto.subtle.generateKey("X25519",false,["deriveBits"]),core={protocolVersion:VERSION,sessionId:invitation.payload.sessionId,requestHash:b64(await sha(invitation)),requesterIdentityId:person.peer,recipientIdentityId:person.identityId,requesterEphemeralPublicKey:invitation.payload.requesterEphemeralPublicKey,recipientEphemeralPublicKey:await crypto.subtle.exportKey("jwk",ephemeral.publicKey),communicationMode:"text",acceptedAt:new Date().toISOString()};
+  const transcriptHash=await sha({invitation,acceptance:core}),session=await keySchedule(ephemeral.privateKey,invitation.payload.requesterEphemeralPublicKey,transcriptHash,false),payload={...core,recipientKeyConfirmation:session.confirmationProof},acceptance={payload,signature:await sign(payload)};await api(`/api/sessions/${core.sessionId}/acceptance`,{method:"POST",body:JSON.stringify(acceptance)});device.session={sessionId:core.sessionId,...session};delete device.pendingInvitation;await saveDevice();showPhrase();log("Acceptance includes a derived-key confirmation proof.");
 }
-
-async function deriveKey(privateKey, publicJwk, transcriptHash) {
-  const publicKey = await crypto.subtle.importKey("jwk", publicJwk, { name: "X25519" }, false, []);
-  const bits = await crypto.subtle.deriveBits({ name: "X25519", public: publicKey }, privateKey, 256);
-  const material = await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: transcriptHash, info: encoder.encode("securecommunicationapp/browser/v1") }, material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+async function pollAcceptance(){if(!device.pending)throw new Error("Create an invitation first");const invitation=device.pending.invitation,acceptance=await api(`/api/sessions/${invitation.payload.sessionId}/acceptance`),p=acceptance.payload,directory=await api("/api/directory"),peer=directory.find(x=>x.identityId===person.peer),core={...p};delete core.recipientKeyConfirmation;
+  const valid=p.protocolVersion===VERSION&&p.sessionId===invitation.payload.sessionId&&p.requestHash===b64(await sha(invitation))&&p.requesterIdentityId===person.identityId&&p.recipientIdentityId===person.peer&&canonical(p.requesterEphemeralPublicKey)===canonical(invitation.payload.requesterEphemeralPublicKey)&&p.communicationMode==="text"&&peer&&!peer.revokedAt&&await verify(p,acceptance.signature,peer.signingPublicKey);if(!valid)throw new Error("Acceptance validation failed");
+  const transcriptHash=await sha({invitation,acceptance:core}),session=await keySchedule(device.pending.ephemeralPrivateKey,p.recipientEphemeralPublicKey,transcriptHash,true);if(session.confirmationProof!==p.recipientKeyConfirmation)throw new Error("Alice did not prove possession of the session key");device.session={sessionId:p.sessionId,...session};delete device.pending;await saveDevice();showPhrase();log("Alice's complete transcript and secret-derived key proof verified.");
 }
+function showPhrase(){step(2);app.innerHTML=`<div class="device-card"><h2>Compare over the existing call</h2><p>The phrase is derived from the shared secret and signed transcript.</p><div class="phrase">${device.session.phrase}</div><div class="action"><button id="confirm">Phrase matches on the other device</button></div></div>`}
+function showChat(){step(3);app.innerHTML=`<div class="device-card"><h2>Mutually authenticated encrypted text</h2><p>${device.session.phrase}</p><div class="chat" id="chat"></div><form class="composer" id="composer"><input name="message" maxlength="1000" required placeholder="Write encrypted message…"><button>Send</button></form><div class="action"><button class="secondary" id="receive">Check for messages</button></div></div>`}
+async function send(text){const nonce=crypto.getRandomValues(new Uint8Array(12)),aad=encoder.encode(canonical({sessionId:device.session.sessionId,senderIdentityId:person.identityId,recipientIdentityId:person.peer,sequence:device.sequence})),sealed=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,additionalData:aad},device.session.sendKey,encoder.encode(text))),envelope={sessionId:device.session.sessionId,senderIdentityId:person.identityId,recipientIdentityId:person.peer,sequence:device.sequence++,nonce:b64(nonce),ciphertext:b64(sealed.slice(0,-16)),tag:b64(sealed.slice(-16))};await api(`/api/sessions/${device.session.sessionId}/messages`,{method:"POST",body:JSON.stringify(envelope)});await saveDevice();bubble(text,true)}
+async function receive(){const list=await api(`/api/sessions/${device.session.sessionId}/messages?after=${device.seen}`);for(const x of list){if(x.senderIdentityId!==person.peer||x.recipientIdentityId!==person.identityId)throw new Error("Unexpected message direction");const aad=encoder.encode(canonical({sessionId:x.sessionId,senderIdentityId:x.senderIdentityId,recipientIdentityId:x.recipientIdentityId,sequence:x.sequence})),sealed=new Uint8Array([...unb64(x.ciphertext),...unb64(x.tag)]),plain=await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(x.nonce),additionalData:aad},device.session.receiveKey,sealed);bubble(decoder.decode(plain),false);device.seen=Math.max(device.seen,x.sequence)}await saveDevice()}
+function bubble(text,mine){const x=document.createElement("div");x.className=`bubble ${mine?"mine":""}`;x.textContent=text;document.querySelector("#chat").append(x)}
 
-async function startSession() {
-  const ephemeral = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
-  const now = new Date();
-  const payload = { protocolVersion: 1, sessionId: random(), challenge: random(32), requesterIdentityId: people.bob.identityId, expectedRecipientIdentityId: people.alice.identityId, requesterEphemeralPublicKey: await crypto.subtle.exportKey("jwk", ephemeral.publicKey), communicationMode: "text", issuedAt: now.toISOString(), expiresAt: new Date(now.getTime() + 90_000).toISOString() };
-  const invitation = { payload, signature: await signPayload(payload, people.bob.keys.privateKey) };
-  people.bob.pending = { invitation, ephemeralPrivateKey: ephemeral.privateKey };
-  await request("/api/invitations", { method: "POST", body: JSON.stringify(invitation) });
-  document.querySelector("#start-action").remove();
-  document.querySelector("#alice-panel").innerHTML += `<div class="detail" style="margin-top:18px"><label>Authentication request</label><strong>Bob Jones requests encrypted text</strong><p>Expected company identity: Bob Jones<br>Expires in 90 seconds</p></div><div class="action"><button id="accept-session">Review and approve</button><button class="secondary" id="reject-session">Reject</button></div>`;
-  log("Bob signed a one-use invitation addressed specifically to Alice.");
-}
+document.addEventListener("submit",async e=>{e.preventDefault();try{if(e.target.id==="enrol")await enrol(new FormData(e.target).get("code"));if(e.target.id==="composer"){const input=e.target.elements.message,value=input.value;input.value="";await send(value)}}catch(x){log(x.message,true)}});
+document.addEventListener("click",async e=>{try{if(e.target.id==="invite")await invite();if(e.target.id==="poll-invitation")await pollInvitation();if(e.target.id==="accept")await accept();if(e.target.id==="poll-acceptance")await pollAcceptance();if(e.target.id==="confirm")showChat();if(e.target.id==="receive")await receive()}catch(x){log(x.message,true)}});
 
-async function acceptSession() {
-  const invitations = await request(`/api/invitations?recipient=${encodeURIComponent(people.alice.identityId)}`);
-  if (!invitations.length) throw new Error("No pending invitation");
-  const invitation = invitations[0];
-  const identities = await request("/api/identities");
-  const bobCredential = identities.find((item) => item.identityId === invitation.payload.requesterIdentityId);
-  if (!bobCredential || bobCredential.revokedAt) throw new Error("Bob's credential is unavailable or revoked");
-  if (invitation.payload.expectedRecipientIdentityId !== people.alice.identityId || Date.parse(invitation.payload.expiresAt) <= Date.now()) throw new Error("Invitation identity or expiry check failed");
-  if (!await verifyPayload(invitation.payload, invitation.signature, bobCredential.signingPublicKey)) throw new Error("Bob's invitation signature is invalid");
-  const ephemeral = await crypto.subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
-  const payload = { protocolVersion: 1, sessionId: invitation.payload.sessionId, requestHash: b64(await digest(invitation)), requesterIdentityId: people.bob.identityId, recipientIdentityId: people.alice.identityId, requesterEphemeralPublicKey: invitation.payload.requesterEphemeralPublicKey, recipientEphemeralPublicKey: await crypto.subtle.exportKey("jwk", ephemeral.publicKey), communicationMode: "text", acceptedAt: new Date().toISOString() };
-  const acceptance = { payload, signature: await signPayload(payload, people.alice.keys.privateKey) };
-  await request(`/api/sessions/${payload.sessionId}/acceptance`, { method: "POST", body: JSON.stringify(acceptance) });
-  const transcriptHash = await digest({ invitation, response: acceptance });
-  people.alice.session = { sessionId: payload.sessionId, key: await deriveKey(ephemeral.privateKey, invitation.payload.requesterEphemeralPublicKey, transcriptHash), phrase: phrase(transcriptHash) };
-  await completeForBob(invitation, acceptance, transcriptHash);
-  log("Alice verified Bob, signed the complete transcript, and contributed a fresh encryption key.");
-  showConfirmation();
-}
-
-async function completeForBob(invitation, acceptance, transcriptHash) {
-  const identities = await request("/api/identities");
-  const aliceCredential = identities.find((item) => item.identityId === people.alice.identityId);
-  if (!aliceCredential || aliceCredential.revokedAt || !await verifyPayload(acceptance.payload, acceptance.signature, aliceCredential.signingPublicKey)) throw new Error("Alice's credential or signature is invalid");
-  if (acceptance.payload.requestHash !== b64(await digest(invitation))) throw new Error("Acceptance does not bind Bob's invitation");
-  people.bob.session = { sessionId: invitation.payload.sessionId, key: await deriveKey(people.bob.pending.ephemeralPrivateKey, acceptance.payload.recipientEphemeralPublicKey, transcriptHash), phrase: phrase(transcriptHash) };
-}
-
-function phrase(hash) { return `${words[hash[0] % words.length]} ${words[hash[1] % words.length]} ${String(((hash[2] << 8) | hash[3]) % 100).padStart(2, "0")}`; }
-
-function showConfirmation() {
-  steps(2);
-  for (const name of ["bob", "alice"]) {
-    document.querySelector(`#${name}-panel`).innerHTML = `<div class="detail"><label>Mutual authentication</label><strong>${name === "bob" ? "Alice" : "Bob"}'s registered credential approved</strong><p>Compare this phrase over the existing call. It must match on both screens.</p></div><div class="phrase">${people[name].session.phrase}</div><div class="action"><button data-confirm="${name}">Phrase matches</button></div>`;
-  }
-  log("Both devices derived the same transcript-bound safety phrase and encryption key.");
-}
-
-function confirm(name) {
-  people[name].confirmed = true;
-  document.querySelector(`[data-confirm="${name}"]`).disabled = true;
-  document.querySelector(`[data-confirm="${name}"]`).textContent = "Confirmed";
-  if (people.alice.confirmed && people.bob.confirmed) showChat();
-}
-
-function chatMarkup(name) { return `<div class="detail"><label>Session status</label><strong style="color:var(--green)">Mutually authenticated · encrypted</strong><p>${people[name].session.phrase}<br>Continue sensitive communication here.</p></div><div class="chat" id="${name}-chat"></div><form class="composer" data-chat="${name}"><input aria-label="Encrypted message" maxlength="1000" placeholder="Write an encrypted message…" required><button>Send</button></form>`; }
-function showChat() { steps(3); document.querySelector("#bob-panel").innerHTML = chatMarkup("bob"); document.querySelector("#alice-panel").innerHTML = chatMarkup("alice"); log("Mutual phrase confirmation complete. Secure text session is ready."); }
-
-async function sendMessage(name, text) {
-  const person = people[name];
-  const nonce = crypto.getRandomValues(new Uint8Array(12));
-  const aad = encoder.encode(canonical({ sessionId: person.session.sessionId, senderIdentityId: person.identityId, sequence: person.sequence }));
-  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aad, tagLength: 128 }, person.session.key, encoder.encode(text)));
-  const ciphertext = sealed.slice(0, -16), tag = sealed.slice(-16);
-  await request(`/api/sessions/${person.session.sessionId}/messages`, { method: "POST", body: JSON.stringify({ sessionId: person.session.sessionId, senderIdentityId: person.identityId, sequence: person.sequence++, nonce: b64(nonce), ciphertext: b64(ciphertext), tag: b64(tag) }) });
-  bubble(name, text, true);
-  await receive(name === "bob" ? "alice" : "bob");
-}
-
-async function receive(name) {
-  const person = people[name];
-  const envelopes = await request(`/api/sessions/${person.session.sessionId}/messages?sender=${encodeURIComponent(person.identityId)}&after=${person.seen}`);
-  for (const item of envelopes) {
-    const aad = encoder.encode(canonical({ sessionId: item.sessionId, senderIdentityId: item.senderIdentityId, sequence: item.sequence }));
-    const sealed = new Uint8Array([...unb64(item.ciphertext), ...unb64(item.tag)]);
-    const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(item.nonce), additionalData: aad, tagLength: 128 }, person.session.key, sealed);
-    bubble(name, decoder.decode(clear), false); person.seen = Math.max(person.seen, item.sequence);
-  }
-  log(`Relay stored and delivered an encrypted envelope; only the participant devices decrypted it.`);
-}
-
-function bubble(name, text, mine) { const node = document.createElement("div"); node.className = `bubble ${mine ? "mine" : ""}`; node.textContent = text; const small = document.createElement("small"); small.textContent = mine ? "sent encrypted" : "decrypted locally"; node.append(small); document.querySelector(`#${name}-chat`).append(node); }
-
-document.addEventListener("click", async (event) => {
-  try {
-    if (event.target.dataset.enrol) await enrol(event.target.dataset.enrol);
-    if (event.target.id === "start-session") await startSession();
-    if (event.target.id === "accept-session") await acceptSession();
-    if (event.target.id === "reject-session") { event.target.closest(".action").remove(); log("Alice rejected the authentication request.", "bad"); }
-    if (event.target.dataset.confirm) confirm(event.target.dataset.confirm);
-  } catch (error) { log(error.message, "bad"); }
-});
-document.addEventListener("submit", async (event) => { if (!event.target.dataset.chat) return; event.preventDefault(); const input = event.target.querySelector("input"); const value = input.value; input.value = ""; try { await sendMessage(event.target.dataset.chat, value); } catch (error) { log(error.message, "bad"); } });
-
-async function boot() {
-  try {
-    await request("/api/demo/reset", { method: "POST", body: "{}" });
-    enrolView("bob"); enrolView("alice");
-  } catch (error) {
-    log(`Unable to initialise demonstration: ${error.message}`, "bad");
-  }
-}
-
-boot();
+async function boot(){if(!person){app.innerHTML=`<div class="identity-choice"><a href="?as=alice"><strong>Alice's device</strong><small>Open in one browser profile</small></a><a href="?as=bob"><strong>Bob's device</strong><small>Open in a separate browser profile</small></a></div>`;return}document.querySelector("#title").textContent=`${person.displayName}'s secure device`;device=await loadDevice();if(device?.session)showPhrase();else if(device)renderReady();else renderEnrol()}
+boot().catch(x=>log(x.message,true));

@@ -1,20 +1,33 @@
-# Protocol v1 sketch
+# Protocol v2 sketch
 
-Bob creates a one-use invitation signed by his registered Ed25519 credential. It
-contains the intended recipient, communication mode, random challenge, expiry,
-and Bob's fresh X25519 public key.
+The organisation pre-authorises a specific employee identity using a random,
+single-use enrolment secret. The browser consumes it while registering a
+non-extractable Ed25519 device key. Every later API request is authenticated by a
+separate random device bearer credential.
 
-Alice verifies the signature, identity, organisation, expiry, and current
-credential status. Her signed acceptance covers a hash of the complete original
-invitation plus both identities and both ephemeral keys. This prevents the relay
-from substituting keys or moving the response to another session.
+Bob signs an invitation containing both identities, a fresh challenge, an
+expiry, the text mode, and a fresh X25519 public key. The relay verifies Bob's
+signature and role. Alice independently repeats those checks against the
+authenticated company directory.
 
-Both devices calculate X25519, then use HKDF-SHA-256 with the transcript hash as
-salt and a protocol-specific context label. The transcript also produces a short
-safety phrase shown on both devices. Messages use AES-256-GCM and authenticate
-their session identifier and sequence number as associated data.
+Alice signs an acceptance that binds a hash of Bob's complete invitation, both
+identities, both ephemeral keys, mode, and protocol version. X25519 feeds
+HKDF-SHA-256 with the transcript hash and the context label
+`securecommunicationapp/v2`. The 96-byte schedule is separated into:
 
-Canonical JSON in this proof of concept is local protocol machinery, not a final
-wire-format decision. A production protocol should adopt a reviewed canonical
-encoding such as deterministic CBOR and specify state-machine, ordering,
-concurrency, and key-erasure behaviour precisely.
+1. a key-confirmation secret;
+2. Bob-to-Alice AES-256-GCM key;
+3. Alice-to-Bob AES-256-GCM key.
+
+Alice includes an HMAC proof derived from the confirmation secret. Bob validates
+it before displaying the safety phrase. The phrase is also derived from that
+secret rather than from the public transcript alone. Users compare it over their
+existing call before entering chat.
+
+Each encrypted envelope authenticates the session, sender, intended recipient,
+and sender-local sequence as AES-GCM associated data. The relay independently
+enforces participant roles and rejects duplicate sequences.
+
+Canonical JSON remains demonstrator machinery. A reviewed release should adopt
+a formally specified deterministic encoding and publish cross-platform test
+vectors.
