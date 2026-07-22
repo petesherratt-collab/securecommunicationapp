@@ -2,6 +2,7 @@ import {
   CredentialRegistry,
   acceptSession,
   completeSession,
+  confirmSession,
   createIdentity,
   createSessionRequest,
   decryptMessage,
@@ -16,14 +17,23 @@ registry.register(bob);
 
 const { invitation, requesterEphemeralPrivateKey } = createSessionRequest(bob, alice.identityId);
 const accepted = acceptSession(invitation, alice, registry);
-const bobSession = completeSession(invitation, accepted.response, requesterEphemeralPrivateKey, registry);
-const aliceSession = accepted.session;
+const completed = completeSession(
+  invitation,
+  accepted.response,
+  requesterEphemeralPrivateKey,
+  registry,
+);
+const bobSession = completed.session;
+const aliceSession = confirmSession(accepted.pendingSession, completed.requesterConfirmation);
 
 console.log("Mutually authenticated encrypted text session");
 console.log(`Bob sees:   ${bobSession.safetyPhrase}`);
 console.log(`Alice sees: ${aliceSession.safetyPhrase}`);
 console.log("Move the sensitive conversation into this app; the original channel remains untrusted.\n");
 
-const envelope = encryptMessage(aliceSession, "The conference system has a critical configuration issue.", 0);
+const envelope = encryptMessage(
+  aliceSession,
+  "The conference system has a critical configuration issue.",
+);
 console.log("Relay receives:", JSON.stringify(envelope, null, 2));
 console.log("Bob decrypts:", decryptMessage(bobSession, envelope));
