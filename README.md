@@ -14,11 +14,13 @@ using an uncompromised device.
   YubiKey-enrolled credentials)
 - signed, single-use, short-lived session invitations
 - recipient and communication-mode binding
-- X25519 ephemeral key agreement
+- X25519 ephemeral key agreement with explicit two-way key confirmation
 - signed acceptance binding both identities and both ephemeral keys
-- transcript-derived safety phrase
-- AES-256-GCM encrypted messages bound to their session and sequence number
-- online revocation and replay checks
+- shared-secret-derived safety phrase
+- independent AES-256-GCM keys for each communication direction
+- authenticated sender, recipient, session, message type, and sequence metadata
+- strict per-direction replay and ordering checks
+- online credential revocation checks during session establishment
 - automated adversarial tests
 
 ## Run locally
@@ -27,12 +29,14 @@ Node.js 22 or newer is the only prerequisite.
 
 ```bash
 npm test
+npm run check
 npm run demo
 ```
 
-The demo enrols Alice and Bob, establishes a text session, verifies their
-matching safety phrase, and exchanges an encrypted message. The relay sees only
-ciphertext.
+The demo enrols Alice and Bob, establishes a text session, completes mutual key
+confirmation, verifies their matching safety phrase, and exchanges an encrypted
+message. The relay sees routing metadata and ciphertext, but no plaintext or
+session keys.
 
 ## Repository direction
 
